@@ -45,6 +45,8 @@ The page the browser ends on says it cannot be found. That is expected: the code
 
 The login renews itself. `coopctl status` says whether one is stored, without calling Coop. Coop replaces the refresh token at every renewal and ends the login if an old one is used again, so never copy a stored login to another machine: log in there instead.
 
+A household can have one login per person. Add `--profile <name>` to every command for the other person's account, such as `coopctl purchases --profile kari`. `coopctl status` names the profile. Without the flag, the `default` profile is used.
+
 ## When a command fails
 
 The exit code says what kind of failure it was, and with `--json` the error is a JSON document with `kind`, `message` and `hint`.

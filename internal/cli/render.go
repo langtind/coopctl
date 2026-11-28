@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/langtind/ctlkit/keystore"
+
 	"github.com/langtind/coopctl/internal/coop"
 )
 
@@ -49,6 +51,9 @@ func renderReceipt(w io.Writer, r *coop.Receipt) {
 }
 
 func (a *App) renderStatus(w io.Writer, status loginStatus) {
+	if status.Profile != "" && status.Profile != keystore.DefaultProfile {
+		fmt.Fprintf(w, "Profile: %s\n", status.Profile)
+	}
 	switch {
 	case !status.LoggedIn && status.Source == "":
 		fmt.Fprintf(w, "Not logged in. Run \"%s login\".\n", Name)
@@ -64,6 +69,7 @@ func (a *App) renderStatus(w io.Writer, status loginStatus) {
 		if status.Renewable {
 			fmt.Fprintln(w, "It renews itself with the refresh token, which Coop replaces at every renewal.")
 		}
+		fmt.Fprintf(w, "Kept in %s.\n", keystore.Describe(Name))
 	}
 }
 

@@ -36,7 +36,7 @@ func (a *App) commands() []ctlkit.Command {
 	return []ctlkit.Command{
 		{
 			Name:    "login",
-			Summary: "Log in with Coop's own login page and store the login in the system keyring",
+			Summary: "Log in with Coop's own login page and store the login",
 			Long:    loginSteps,
 			Flags: []ctlkit.Flag{
 				{Name: "print-url", Kind: ctlkit.Bool, Help: "start a login and print the address to open, for a browser driven by an agent"},
@@ -99,9 +99,9 @@ const loginSteps = `Coop logs in with an email, a password and a code sent by SM
 
 In a terminal: "` + Name + ` login" prints an address. Open it, log in, and paste the address of the page the browser ends on. That page says it cannot be found, which is expected: the code is in its address.
 
-For an agent driving a browser: "` + Name + ` login --print-url --json" prints the address and keeps the rest of the login in the keyring. Open it with "playwright-cli open <url> --headed", let the user log in, read the address with "playwright-cli --raw eval location.href", and pipe it to "` + Name + ` login --callback-stdin".
+For an agent driving a browser: "` + Name + ` login --print-url --json" prints the address and keeps the rest of the login in the store. Open it with "playwright-cli open <url> --headed", let the user log in, read the address with "playwright-cli --raw eval location.href", and pipe it to "` + Name + ` login --callback-stdin".
 
-The login is kept in the system keyring and renews itself. Coop hands out a new refresh token at every renewal and ends the login when an old one is used again.`
+The login is kept in the system keyring, or in an encrypted file on a server (see the README), and renews itself. "--profile <name>" keeps a second login apart, such as another person's account. Coop hands out a new refresh token at every renewal and ends the login when an old one is used again.`
 
 type loginURL struct {
 	URL string `json:"url"`
@@ -121,7 +121,7 @@ func (a *App) login(ctx context.Context, c *ctlkit.Call) error {
 			return err
 		}
 		if err := a.Pending.Set(string(data)); err != nil {
-			return fmt.Errorf("keep the login in the keyring: %w", err)
+			return fmt.Errorf("keep the started login: %w", err)
 		}
 		return c.Print(loginURL{URL: address}, func(w io.Writer) {
 			fmt.Fprintf(w, "Open this address and log in:\n%s\n\nThen run \"%s login --callback-stdin\" with the address the browser ended on.\n", address, Name)
@@ -168,21 +168,21 @@ func (a *App) finish(ctx context.Context, c *ctlkit.Call, pending coop.Pending, 
 		return err
 	}
 	if err := a.Pending.Delete(); err != nil && !errors.Is(err, keystore.ErrNotFound) {
-		c.Note("could not remove the started login from the keyring: %v", err)
+		c.Note("could not remove the started login: %v", err)
 	}
 	if err := a.Session.Save(login); err != nil {
-		return fmt.Errorf("store the login in the keyring: %w", err)
+		return fmt.Errorf("store the login: %w", err)
 	}
 	if a.Getenv(envToken) != "" {
 		c.Note("%s is set and takes precedence over the stored login.", envToken)
 	}
-	fmt.Fprintln(c.Stdout, "Logged in. The login is in the system keyring, and renews itself.")
+	fmt.Fprintf(c.Stdout, "Logged in. The login is in %s, and renews itself.\n", keystore.Describe(Name))
 	return nil
 }
 
 func (a *App) logout(ctx context.Context, c *ctlkit.Call) error {
 	if err := a.Session.Clear(); err != nil {
-		return fmt.Errorf("remove the login from the keyring: %w", err)
+		return fmt.Errorf("remove the login: %w", err)
 	}
 	if a.Getenv(envToken) != "" {
 		c.Note("%s is still set and keeps working.", envToken)
@@ -194,8 +194,11 @@ func (a *App) logout(ctx context.Context, c *ctlkit.Call) error {
 // loginStatus is what status and refresh print.
 type loginStatus struct {
 	LoggedIn bool `json:"loggedIn"`
-	// Source is "keyring", or "environment" when the variable is set.
+	// Source is "keyring" or "file", where the login is stored, or
+	// "environment" when the variable is set.
 	Source string `json:"source,omitempty"`
+	// Profile is the profile the login is kept under.
+	Profile string `json:"profile"`
 	// AccessExpires is when the access token runs out. It is renewed
 	// before then with the refresh token.
 	AccessExpires string `json:"accessExpires,omitempty"`
@@ -213,7 +216,7 @@ func (a *App) loginStatus() (loginStatus, error) {
 	if err != nil {
 		return loginStatus{}, err
 	}
-	status := loginStatus{Source: "keyring", Renewable: login.RefreshToken != ""}
+	status := loginStatus{Source: a.storeKind(), Renewable: login.RefreshToken != ""}
 	if !login.AccessExpires.IsZero() {
 		status.AccessExpires = login.AccessExpires.UTC().Format(time.RFC3339)
 	}
@@ -226,6 +229,7 @@ func (a *App) status(ctx context.Context, c *ctlkit.Call) error {
 	if err != nil {
 		return err
 	}
+	status.Profile = keystore.CurrentProfile(Name)
 	return c.Print(status, func(w io.Writer) { a.renderStatus(w, status) })
 }
 
@@ -376,4 +380,12 @@ func withIDHint(err error) error {
 // money writes an amount the Norwegian way, with a comma.
 func money(f float64) string {
 	return strings.Replace(strconv.FormatFloat(f, 'f', 2, 64), ".", ",", 1)
+}
+
+// storeKind is where a stored login is: "keyring" or "file".
+func (a *App) storeKind() string {
+	if config, err := keystore.ConfigFrom(a.Getenv, Name); err == nil {
+		return string(config.Kind)
+	}
+	return "keyring"
 }
