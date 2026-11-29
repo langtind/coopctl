@@ -372,3 +372,32 @@ func TestStatusLogoutAndRefresh(t *testing.T) {
 		t.Errorf("not logged in: %q", stdout)
 	}
 }
+
+// A login moves to another machine through a pipe, whole and without a
+// word to Coop, and leaves the machine it came from.
+func TestALoginMovesToAnotherMachine(t *testing.T) {
+	from, to := newHarness(t), newHarness(t)
+	from.login(12 * time.Hour)
+	sent := from.stored()
+
+	code, line, stderr := from.run("", "login", "move")
+	if code != 0 || from.tokens.Secret != "" || strings.Contains(stderr, sent.RefreshToken) || !strings.Contains(stderr, "If receiving fails, log in again there.") {
+		t.Fatalf("move: exit = %d, stderr = %q, left behind = %q", code, stderr, from.tokens.Secret)
+	}
+	code, stdout, stderr := to.run(line, "login", "receive")
+	if code != 0 || !strings.HasPrefix(stdout, "Received the login.") || strings.Contains(stdout+stderr, sent.RefreshToken) {
+		t.Errorf("receive: exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	if got := to.stored(); got.RefreshToken != sent.RefreshToken || got.AccessToken != sent.AccessToken || got.Extra["deviceId"] != "DEV-1" {
+		t.Errorf("received = %+v", got)
+	}
+	if len(from.fake.Calls)+len(to.fake.Calls) != 0 {
+		t.Errorf("the move called Coop: %s %s", from.fake.Sent(), to.fake.Sent())
+	}
+	if _, stdout, _ = to.run("", "status"); !strings.HasPrefix(stdout, "Logged in.") {
+		t.Errorf("status after receive: %q", stdout)
+	}
+	if code, _, stderr = to.run(line, "login", "receive"); code != 5 || !strings.Contains(stderr, "--replace") {
+		t.Errorf("a second receive: exit = %d, stderr = %q", code, stderr)
+	}
+}

@@ -43,7 +43,18 @@ playwright-cli --raw eval "location.href" | coopctl login --callback-stdin
 
 The page the browser ends on says it cannot be found. That is expected: the code is in its address. Read the address as soon as the user says they are in.
 
-The login renews itself. `coopctl status` says whether one is stored, without calling Coop. Coop replaces the refresh token at every renewal and ends the login if an old one is used again, so never copy a stored login to another machine: log in there instead.
+The login renews itself. `coopctl status` says whether one is stored, without calling Coop. Coop replaces the refresh token at every renewal and ends the login if an old one is used again, so never copy a stored login to another machine: log in there, or move it.
+
+## Moving a login to a server
+
+Move a login only when the user asks for it, and only as this one pipe. What `login move` writes is the login itself: never run it on its own, never send it to a file, and never read it.
+
+```bash
+ssh <host> docker exec <container> coopctl status        # check first: not logged in there yet
+coopctl login move | ssh <host> docker exec -i <container> coopctl login receive
+```
+
+The login is removed here once it is sent. If `login receive` fails, the login is on neither machine, and the user logs in again. `login receive --replace` replaces a login that is there already; ask the user before you pass it. Each side takes its own `--profile`.
 
 A household can have one login per person. Add `--profile <name>` to every command for the other person's account, such as `coopctl purchases --profile kari`. `coopctl status` names the profile. Without the flag, the `default` profile is used.
 
